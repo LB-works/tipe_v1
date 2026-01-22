@@ -1,0 +1,7 @@
+{
+  "name": "ClearSpeak AI Transcription",
+  "description": "An intelligent voice-to-text transcription assistant that converts audio to clean, professional text using Gemini models.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
