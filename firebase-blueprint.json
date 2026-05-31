@@ -1,0 +1,32 @@
+{
+  "entities": {
+    "Transcription": {
+      "title": "Transcription",
+      "description": "A refined transcription record saved by the user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "raw_transcript": { "type": "string" },
+        "refined_text": { "type": "string" },
+        "selected_tone": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "metadata": {
+          "type": "object",
+          "properties": {
+            "word_count": { "type": "integer" },
+            "detected_language": { "type": "string" }
+          },
+          "required": ["word_count", "detected_language"]
+        }
+      },
+      "required": ["id", "userId", "raw_transcript", "refined_text", "selected_tone", "timestamp", "metadata"]
+    }
+  },
+  "firestore": {
+    "/transcriptions/{transcriptionId}": {
+      "schema": "Transcription",
+      "description": "Secure collection storing transcriptions completed by the user."
+    }
+  }
+}

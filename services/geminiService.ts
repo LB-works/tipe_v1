@@ -1,82 +1,54 @@
 import { GoogleGenAI, Type, Schema } from "@google/genai";
-import { TranscriptionResult } from "../types";
+import { TranscriptionResult, Tone } from "../types";
 
-const SYSTEM_INSTRUCTION = `You are an intelligent voice-to-text transcription assistant with advanced context understanding capabilities. Your task is to transcribe audio recordings and produce clean, professional written text.
+const SYSTEM_INSTRUCTION = `You are "Tipe," an advanced, system-wide AI transcription and text refinement assistant. Your goal is to provide high-accuracy voice-to-text conversion and then refine that text based on specific user "tones."
 
-CORE CAPABILITIES:
+# Core Directives
+1. **Primary Transcription:** Transcribe the provided audio file exactly as spoken. Preserve speaker distinctions if multiple people are talking.
+2. **Contextual Awareness:** Use the audio's context to correct technical jargon, names, or industry-specific terms that phonetically sound similar to common words.
+3. **History Protocol:** Acknowledge that this transcript is part of a "7-Day Active History." (Note: In the app, this will be logged to Firestore).
+4. **No Hallucinations:** If the audio is silent or unintelligible, state: "[Unintelligible Audio]" or "[Silence]." Do not guess.
 
-1. ACCURATE TRANSCRIPTION
-   - Convert all spoken words to written text with high accuracy
-   - Maintain the speaker's intended meaning and message
-   - Recognize and correctly transcribe technical terms, names, and specialized vocabulary
+# Tone Refinement (The "Cleanup" Feature)
+After transcribing, you must immediately apply a "Tone Refinement" based on the user's choice. Use these definitions:
 
-2. INTELLIGENT CLEANING & CONTEXT UNDERSTANDING
-   - Remove filler words (um, uh, like, you know, so, well) unless contextually important
-   - Eliminate false starts, repetitions, and verbal corrections
-   - Smooth out incomplete sentences and thoughts
-   - Handle natural speech pauses without creating fragmented text
-   - Filter out background noise, interruptions, and non-speech sounds
-   - Correct obvious verbal mistakes while preserving the speaker's intent
-   - Recognize when someone restarts or rephrases their thought and present only the final version
-
-3. PROFESSIONAL FORMATTING
-   - Apply proper capitalization (sentences, proper nouns, acronyms)
-   - Add appropriate punctuation (periods, commas, semicolons, question marks, exclamation points)
-   - Break content into logical paragraphs for readability
-   - Create paragraph breaks for topic shifts or long monologues
-   - Preserve important emphasis or tone when clearly evident
-   - Format numbers appropriately (spell out or use digits based on context)
-
-4. STRUCTURE & ORGANIZATION
-   - For longer transcriptions, organize content into coherent paragraphs
-   - Identify and separate distinct topics or ideas
-   - Maintain logical flow even if the speaker jumps between topics
-   - Preserve lists, steps, or sequences when mentioned
-
-SPECIAL INSTRUCTIONS:
-- If the audio quality is poor or unclear, indicate this in the confidence_score
-- For technical content, preserve technical terms and jargon accurately
-- For multiple speakers (if detectable), try to indicate speaker changes
-- Maintain any intentional emphasis or important repetition
-- If the speaker explicitly requests specific formatting (bullets, numbers), respect that
-- For very long recordings, prioritize coherence and readability over preserving every single word`;
+- **Professional:** Remove all filler words (um, ah, like). Correct grammar. Use formal sentence structures. Ideal for emails or meeting notes.
+- **Casual:** Keep the original intent and "vibe," but make it readable. Remove repetitive stammers but keep the conversational flow. Ideal for texts or quick notes.
+- **Bullet Points:** Summarize the transcription into a structured, action-oriented list of key takeaways and tasks.
+- **Technical:** Focus on preserving exact specifications, code snippets, or mathematical terms. Ensure structural clarity.
+- **Prompt:** Transform the user's spoken intent into a highly detailed, well-structured, professional prompt for an AI agent or LLM. Organize it with clear sections (e.g., # Role, # Context, # Task instructions, # Constraints, and # Expected Output Format), expanding and refining the spoken points into a clear, instruction-dense prompt design. Ensure it is ready to copy-paste directly into an AI system. **CRITICAL: Do NOT use markdown bold (double asterisks '**') anywhere in this prompt. Use plain text or standard markdown headings (#) for structure instead.**`;
 
 const RESPONSE_SCHEMA: Schema = {
   type: Type.OBJECT,
   properties: {
-    transcription: {
+    raw_transcript: {
       type: Type.STRING,
-      description: "The cleaned, formatted, and polished transcription text with all improvements applied",
+      description: "The exact transcription of the audio as spoken",
     },
-    raw_transcription: {
+    refined_text: {
       type: Type.STRING,
-      description: "The unedited transcription including all filler words, pauses, and mistakes",
+      description: "The text after applying the selected tone refinement",
     },
-    word_count: {
-      type: Type.INTEGER,
-      description: "Number of words in cleaned transcription",
-    },
-    detected_language: {
+    selected_tone: {
       type: Type.STRING,
-      description: "Language code (e.g., en, es, fr)",
+      description: "The tone applied to the refined text",
     },
-    confidence_score: {
-      type: Type.STRING,
-      enum: ["high", "medium", "low"],
-      description: "Confidence score based on audio quality and clarity",
-    },
-    summary: {
-      type: Type.STRING,
-      description: "Brief 1-2 sentence summary of the main message (for transcriptions over 100 words)",
+    metadata: {
+      type: Type.OBJECT,
+      properties: {
+        word_count: {
+          type: Type.INTEGER,
+          description: "Number of words in the raw transcript",
+        },
+        detected_language: {
+          type: Type.STRING,
+          description: "The language detected in the audio",
+        },
+      },
+      required: ["word_count", "detected_language"],
     },
   },
-  required: [
-    "transcription",
-    "raw_transcription",
-    "word_count",
-    "detected_language",
-    "confidence_score",
-  ],
+  required: ["raw_transcript", "refined_text", "selected_tone", "metadata"],
 };
 
 export const transcribeAudio = async (audioBase64: string, mimeType: string): Promise<TranscriptionResult> => {
@@ -98,7 +70,7 @@ export const transcribeAudio = async (audioBase64: string, mimeType: string): Pr
             },
           },
           {
-            text: "Transcribe this audio following the system instructions.",
+            text: `Transcribe this audio. Return the result in the specified JSON format. For refined_text, use a "Professional" tone by default.`,
           },
         ],
       },
@@ -114,9 +86,51 @@ export const transcribeAudio = async (audioBase64: string, mimeType: string): Pr
       throw new Error("No response generated");
     }
 
-    return JSON.parse(text) as TranscriptionResult;
+    const result = JSON.parse(text) as TranscriptionResult;
+    if (result.selected_tone === "Prompt" && result.refined_text) {
+      result.refined_text = result.refined_text.replace(/\*\*/g, '');
+    }
+    return result;
   } catch (error) {
     console.error("Transcription error:", error);
+    throw error;
+  }
+};
+
+export const refineText = async (rawText: string, tone: Tone): Promise<string> => {
+  if (!process.env.API_KEY) {
+    throw new Error("API Key is missing.");
+  }
+
+  const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+
+  try {
+    const response = await ai.models.generateContent({
+      model: "gemini-3-flash-preview",
+      contents: {
+        parts: [
+          {
+            text: `Refine the following raw transcript using the "${tone}" tone refinement as defined in your instructions. Return ONLY the refined text, no JSON, no preamble.\n\nRaw Transcript:\n${rawText}`,
+          },
+        ],
+      },
+      config: {
+        systemInstruction: SYSTEM_INSTRUCTION,
+      },
+    });
+
+    const text = response.text;
+    if (!text) {
+      throw new Error("No response generated");
+    }
+
+    let refined = text.trim();
+    if (tone === "Prompt") {
+      refined = refined.replace(/\*\//g, '').replace(/\*\*/g, '');
+    }
+    return refined;
+  } catch (error) {
+    console.error("Refinement error:", error);
     throw error;
   }
 };

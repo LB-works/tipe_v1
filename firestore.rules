@@ -1,0 +1,69 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Default-deny catch-all rule
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Common helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(data) {
+      return isSignedIn() && data.userId == request.auth.uid;
+    }
+
+    // Path Variable & Safety Enforcements
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Validation helper for Transcription Entity
+    function isValidTranscription(data) {
+      return data.keys().hasAll(['id', 'userId', 'raw_transcript', 'refined_text', 'selected_tone', 'timestamp', 'metadata'])
+        && data.keys().size() == 7
+        && data.id is string
+        && data.id.size() <= 128
+        && data.userId is string
+        && data.userId.size() <= 128
+        && data.userId == request.auth.uid
+        && data.raw_transcript is string
+        && data.raw_transcript.size() <= 200000
+        && data.refined_text is string
+        && data.refined_text.size() <= 200000
+        && data.selected_tone is string
+        && data.selected_tone.size() <= 50
+        && data.timestamp is string
+        && data.metadata is map
+        && data.metadata.keys().hasAll(['word_count', 'detected_language'])
+        && data.metadata.keys().size() == 2
+        && data.metadata.word_count is int
+        && data.metadata.detected_language is string;
+    }
+
+    match /transcriptions/{transcriptionId} {
+      allow create: if isSignedIn() 
+        && isValidId(transcriptionId) 
+        && isValidTranscription(request.resource.data);
+        
+      allow get: if isSignedIn() 
+        && isOwner(resource.data);
+        
+      allow list: if isSignedIn() 
+        && resource.data.userId == request.auth.uid;
+        
+      allow update: if isSignedIn()
+        && isOwner(resource.data)
+        && isValidTranscription(request.resource.data)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasAny(['refined_text', 'raw_transcript', 'selected_tone', 'metadata'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['refined_text', 'raw_transcript', 'selected_tone', 'metadata']);
+
+      allow delete: if isSignedIn() 
+        && isOwner(resource.data);
+    }
+  }
+}

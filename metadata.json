@@ -1,6 +1,6 @@
 {
-  "name": "ClearSpeak AI Transcription",
-  "description": "An intelligent voice-to-text transcription assistant that converts audio to clean, professional text using Gemini models.",
+  "name": "Tipe",
+  "description": "An advanced AI transcription and text refinement assistant that converts voice to high-accuracy text and refines it based on specific tones.",
   "requestFramePermissions": [
     "microphone"
   ]
